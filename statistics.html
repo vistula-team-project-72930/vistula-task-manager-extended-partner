@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Live task statistics calculated from the Supabase REST API.">
+  <title>Task Statistics</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%231b4338'/%3E%3Cpath d='m11 20 6 6 12-13' fill='none' stroke='%23d9edb5' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 22px; }
+    .stat-card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+    .stat-card strong { display: block; font-weight: 500; font-size: 32px; line-height: 1.1; }
+    .progress { height: 8px; background: #eaece3; border-radius: 999px; overflow: hidden; margin-top: 12px; }
+    .progress > span { display: block; height: 100%; width: 0; background: #739643; border-radius: inherit; transition: width .4s ease; }
+    .stats-panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+    .stats-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+    .stats-toolbar .button { width: auto; margin-top: 0; gap: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); padding: 0 10px 10px 0; border-bottom: 1px solid var(--line); }
+    td { padding: 12px 10px 12px 0; border-bottom: 1px solid #eef0e9; vertical-align: middle; }
+    td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; }
+    .share { display: flex; align-items: center; gap: 10px; min-width: 120px; }
+    .share .progress { flex: 1; margin: 0; }
+    .share small { width: 42px; text-align: right; color: var(--muted); }
+    .implementer { font-size: 13px; color: var(--muted); margin-top: 18px; }
+    .implementer strong { color: var(--ink); }
+    #last-updated { font-size: 11px; color: var(--muted); }
+    @media (max-width: 760px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } .stats-panel { padding: 18px; } .share { min-width: 70px; } th:nth-child(3), td:nth-child(3) { display: none; } }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html" aria-label="Task Manager home"><span class="brand-mark" aria-hidden="true">✓</span> Vistula <span class="brand-divider">/</span> Team Project</a>
+    <span class="student-badge">Implemented by student <strong id="implementer-student-id">72930</strong></span>
+  </header>
+  <main class="workspace">
+    <section class="page-heading" aria-labelledby="page-title">
+      <div><p class="eyebrow">LIVE DATA FROM SUPABASE</p><h1 id="page-title">Statistics<span class="heading-dot" aria-hidden="true">.</span></h1><p class="page-intro">Every value is calculated from the current database records.</p></div>
+      <nav class="page-links" aria-label="Application pages"><a class="page-link" href="index.html"><span aria-hidden="true">←</span> Back to Task Manager</a></nav>
+    </section>
+
+    <section class="stats-grid" aria-label="Task totals">
+      <div class="stat-card"><span class="stat-label">Total tasks</span><strong id="total-tasks">–</strong></div>
+      <div class="stat-card"><span class="stat-label">Completed tasks</span><strong id="completed-tasks">–</strong></div>
+      <div class="stat-card"><span class="stat-label">Incomplete tasks</span><strong id="incomplete-tasks">–</strong></div>
+      <div class="stat-card"><span class="stat-label">Completed</span><strong id="completed-percentage">–</strong><div class="progress" aria-hidden="true"><span id="completed-bar"></span></div></div>
+    </section>
+
+    <div id="status-message" class="status-message" role="status" aria-live="polite" aria-atomic="true">Loading statistics…</div>
+
+    <section class="stats-panel" aria-labelledby="category-stats-heading">
+      <div class="stats-toolbar">
+        <div class="panel-heading"><span class="section-number">01</span><h2 id="category-stats-heading">Tasks in each category</h2></div>
+        <button id="refresh-statistics" class="button button-primary" type="button"><span aria-hidden="true">↻</span> Refresh Statistics</button>
+      </div>
+      <table>
+        <thead><tr><th scope="col">Category</th><th scope="col" class="number">Tasks</th><th scope="col" class="number">Completed</th><th scope="col">Share of all tasks</th></tr></thead>
+        <tbody id="category-stats"><tr><td colspan="4">Loading…</td></tr></tbody>
+      </table>
+      <p id="last-updated"></p>
+      <p class="implementer">This statistics page was implemented by student <strong>72930</strong> through a GitHub Pull Request.</p>
+    </section>
+  </main>
+  <footer class="site-footer"><span>Team Project · Statistics</span><span>Data: GET /tasks and GET /categories (Supabase REST API)</span></footer>
+
+  <script type="module">
+    import { loadConfig, SupabaseApi } from "./api.js";
+
+    const $ = id => document.getElementById(id);
+    const button = $("refresh-statistics");
+    const status = $("status-message");
+    let api = null;
+
+    const percent = (part, whole) => whole === 0 ? 0 : Math.round((part / whole) * 1000) / 10;
+
+    // Pure calculation: everything is derived from the rows returned by the REST API.
+    function calculateStatistics(tasks, categories) {
+      const total = tasks.length;
+      const completed = tasks.filter(task => task.completed).length;
+      const perCategory = categories.map(category => {
+        const inCategory = tasks.filter(task => task.category_id === category.id);
+        return { id: category.id, name: category.name, total: inCategory.length, completed: inCategory.filter(task => task.completed).length };
+      });
+      const uncategorised = tasks.filter(task => !categories.some(category => category.id === task.category_id));
+      if (uncategorised.length) perCategory.push({ id: null, name: "Without category", total: uncategorised.length, completed: uncategorised.filter(task => task.completed).length });
+      return { total, completed, incomplete: total - completed, completedPercentage: percent(completed, total), perCategory };
+    }
+
+    function render(stats) {
+      $("total-tasks").textContent = stats.total;
+      $("completed-tasks").textContent = stats.completed;
+      $("incomplete-tasks").textContent = stats.incomplete;
+      $("completed-percentage").textContent = `${stats.completedPercentage}%`;
+      $("completed-bar").style.width = `${stats.completedPercentage}%`;
+      const rows = stats.perCategory.map(category => {
+        const row = document.createElement("tr");
+        row.dataset.category = category.name;
+        const name = document.createElement("td"); name.textContent = category.name;
+        const count = document.createElement("td"); count.className = "number category-count"; count.textContent = category.total;
+        const done = document.createElement("td"); done.className = "number"; done.textContent = category.completed;
+        const share = document.createElement("td");
+        const shareValue = percent(category.total, stats.total);
+        share.innerHTML = '<div class="share"><div class="progress"><span></span></div><small></small></div>';
+        share.querySelector(".progress > span").style.width = `${shareValue}%`;
+        share.querySelector("small").textContent = `${shareValue}%`;
+        row.append(name, count, done, share);
+        return row;
+      });
+      if (!rows.length) {
+        const row = document.createElement("tr"); const cell = document.createElement("td");
+        cell.colSpan = 4; cell.textContent = "No categories yet."; row.append(cell); rows.push(row);
+      }
+      $("category-stats").replaceChildren(...rows);
+      $("last-updated").textContent = `Last updated: ${new Date().toLocaleString("en-GB")}`;
+    }
+
+    async function refreshStatistics() {
+      button.disabled = true;
+      status.dataset.kind = "info";
+      status.textContent = "Retrieving the latest data from Supabase…";
+      try {
+        api ??= new SupabaseApi(await loadConfig());
+        // GET /categories?select=*  and  GET /tasks?select=*,categories(name)
+        const [categories, tasks] = await Promise.all([api.listCategories(), api.listTasks()]);
+        render(calculateStatistics(tasks, categories));
+        status.dataset.kind = "success";
+        status.textContent = `Statistics calculated from ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} and ${categories.length} ${categories.length === 1 ? "category" : "categories"}.`;
+      } catch (error) {
+        api = null;
+        status.dataset.kind = "error";
+        status.textContent = error.message || "Could not load statistics. Please try again.";
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    button.addEventListener("click", refreshStatistics);
+    refreshStatistics();
+  </script>
+</body>
+</html>
