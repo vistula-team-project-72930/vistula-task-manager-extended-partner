@@ -6,7 +6,7 @@ export default defineConfig({
   fullyParallel: true,
   workers: 2,
   reporter: "list",
-  use: { baseURL: "http://127.0.0.1:4173/vistula-task-manager/", trace: "retain-on-failure" },
+  use: { baseURL: "http://127.0.0.1:4173/vistula-task-manager-extended/", trace: "retain-on-failure" },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
     { name: "mobile", use: { ...devices["Pixel 7"] } }

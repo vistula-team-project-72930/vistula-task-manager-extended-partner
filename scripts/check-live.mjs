@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { TaskApi, validateConfig } from "../api.js";
+import { SupabaseApi, validateConfig } from "../api.js";
 
-// Uses only the public configuration; touches only the task created by this run.
+// Checks the real Supabase database with the public configuration only.
+// It creates one temporary task, exercises every REST request from the assignment, and deletes it.
+// Usage: node scripts/check-live.mjs [https://USERNAME.github.io/vistula-task-manager-extended/]
 const site = process.argv[2];
 let config;
 if (site) {
@@ -12,28 +14,45 @@ if (site) {
   config = await response.json();
 } else config = JSON.parse(await readFile(new URL("../config.json", import.meta.url), "utf8"));
 
-const api = new TaskApi(validateConfig(config));
+const api = new SupabaseApi(validateConfig(config));
 let id;
 try {
-  await api.list(); console.log("PASS: public GET tasks");
-  const created = await api.create({ title: `Verification ${crypto.randomUUID()}`, description: "Temporary automated assignment check" });
+  const categories = await api.listCategories();
+  assert.ok(categories.length >= 2, "Run database.sql first: at least two categories are needed.");
+  console.log(`PASS: GET /categories?select=*  (${categories.map(c => `${c.id}=${c.name}`).join(", ")})`);
+  const [first, second] = categories;
+
+  const all = await api.listTasks();
+  assert.ok(all.every(task => task.category_name), "Every task should include its category name.");
+  console.log(`PASS: GET /tasks?select=*,categories(name)  (${all.length} tasks)`);
+
+  const created = await api.createTask({ title: `Verification ${crypto.randomUUID()}`, description: "Temporary automated check", category_id: first.id });
   id = created.id;
-  assert.equal(created.completed, false); console.log("PASS: public POST task");
-  const fresh = await new TaskApi(config).get(id);
-  assert.equal(fresh.title, created.title); console.log("PASS: GET by ID using a new API client");
-  const edited = await api.update(id, { title: `${created.title} edited`, description: "Updated description" });
-  assert.equal(edited.description, "Updated description");
-  assert.equal((await api.get(id)).title, edited.title); console.log("PASS: edit and read back persisted changes");
-  await api.update(id, { completed: true });
-  assert.equal((await api.get(id)).completed, true); console.log("PASS: mark completed");
-  await api.update(id, { completed: false });
-  assert.equal((await api.get(id)).completed, false); console.log("PASS: mark incomplete");
-  await api.remove(id);
-  assert.equal((await api.request("GET", { id: `eq.${id}`, select: "*" })).tasks.length, 0);
-  id = undefined; console.log("PASS: delete and verify absence");
+  assert.equal(created.category_name, first.name);
+  console.log(`PASS: POST /tasks  (id ${id} in ${first.name})`);
+
+  assert.ok((await api.listTasks({ categoryId: first.id })).some(task => task.id === id));
+  console.log(`PASS: GET /tasks?category_id=eq.${first.id}`);
+  assert.ok((await api.listTasks({ completed: false })).some(task => task.id === id));
+  console.log("PASS: GET /tasks?completed=eq.false");
+
+  const moved = await api.updateTask(id, { category_id: second.id, title: `${created.title} edited` });
+  assert.equal(moved.category_name, second.name);
+  assert.ok(!(await api.listTasks({ categoryId: first.id })).some(task => task.id === id));
+  console.log(`PASS: PATCH /tasks?id=eq.${id}  (category changed to ${second.name})`);
+
+  await api.updateTask(id, { completed: true });
+  assert.ok(!(await api.listTasks({ completed: false })).some(task => task.id === id));
+  assert.equal((await api.getTask(id)).completed, true);
+  console.log("PASS: mark completed (task no longer listed as incomplete)");
+
+  await api.deleteTask(id);
+  assert.equal((await api.request("tasks", "GET", { id: `eq.${id}`, select: "*" })).rows.length, 0);
+  id = undefined;
+  console.log("PASS: DELETE /tasks and verify absence");
 } finally {
   if (id) {
-    try { await api.remove(id); console.log("Temporary verification task removed."); }
-    catch { console.error("Could not clean up the temporary verification task. Check the demonstration task list."); }
+    try { await api.deleteTask(id); console.log("Temporary verification task removed."); }
+    catch { console.error("Could not clean up the temporary verification task. Check the task list."); }
   }
 }

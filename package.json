@@ -1,9 +1,9 @@
 {
-  "name": "vistula-task-manager",
-  "version": "1.0.0",
+  "name": "vistula-task-manager-extended",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Vistula Team Project task manager using the Supabase REST API.",
+  "description": "Vistula Team Project task manager with categories, using the Supabase REST API.",
   "scripts": {
     "start": "python main.py",
     "test": "node --test tests/api.test.js",
